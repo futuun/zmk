@@ -56,7 +56,7 @@ config ZMK_SPLIT_BLE_CENTRAL_POSITION_QUEUE_SIZE
 
 config ZMK_SPLIT_BLE_CENTRAL_SPLIT_RUN_STACK_SIZE
     int "BLE split central write thread stack size"
-    default 512
+    default 1024
 
 config ZMK_SPLIT_BLE_CENTRAL_SPLIT_RUN_QUEUE_SIZE
     int "Max number of behavior run events to queue to send to the peripheral(s)"
@@ -80,7 +80,7 @@ if !ZMK_SPLIT_ROLE_CENTRAL
 
 config ZMK_SPLIT_BLE_PERIPHERAL_STACK_SIZE
     int "BLE split peripheral notify thread stack size"
-    default 756
+    default 1024
 
 config ZMK_SPLIT_BLE_PERIPHERAL_PRIORITY
     int "BLE split peripheral notify thread priority"

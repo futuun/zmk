@@ -8,16 +8,15 @@
 
 / {
     chosen {
-        zmk,kscan = &settings_reset_kscan;
+        zmk,matrix-transform = &settings_reset_transform;
     };
 
-    settings_reset_kscan: settings_reset_kscan {
-        compatible = "zmk,kscan-mock";
+    /* One key that nothing presses: the keymap can't be empty */
+    settings_reset_transform: settings_reset_transform {
+        compatible = "zmk,matrix-transform";
         columns = <1>;
-        rows = <0>;
-
-        events = <>;
+        rows = <1>;
+        map = <RC(0,0)>;
     };
-
 };
 

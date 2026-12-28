@@ -205,7 +205,7 @@ config BT_CTLR_PHY_2M
 
 config ZMK_BLE_THREAD_STACK_SIZE
     int "BLE notify thread stack size"
-    default 768
+    default 1024
 
 config ZMK_BLE_THREAD_PRIORITY
     int "BLE notify thread priority"
@@ -522,7 +522,7 @@ config ZMK_PHYSICAL_LAYOUT_KEY_ROTATION
 menuconfig ZMK_KSCAN
     bool "ZMK KScan Integration"
     default y
-    select KSCAN
+    select INPUT
 
 if ZMK_KSCAN
 
@@ -654,7 +654,7 @@ if ZMK_LOW_PRIORITY_WORK_QUEUE
 
 config ZMK_LOW_PRIORITY_THREAD_STACK_SIZE
     int "Low priority thread stack size"
-    default 768
+    default 1024
 
 config ZMK_LOW_PRIORITY_THREAD_PRIORITY
     int "Low priority thread priority"

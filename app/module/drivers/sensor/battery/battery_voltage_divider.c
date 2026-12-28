@@ -11,6 +11,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/adc.h>
 #include <zephyr/drivers/sensor.h>
+#include <zephyr/dt-bindings/adc/nrf-saadc.h>
 #include <zephyr/logging/log.h>
 
 #include "battery_common.h"
@@ -143,7 +144,7 @@ static int bvd_init(const struct device *dev) {
         .gain = ADC_GAIN_1_6,
         .reference = ADC_REF_INTERNAL,
         .acquisition_time = ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40),
-        .input_positive = SAADC_CH_PSELP_PSELP_AnalogInput0 + drv_cfg->io_channel.channel,
+        .input_positive = NRF_SAADC_AIN0 + drv_cfg->io_channel.channel,
     };
 
     drv_data->as.resolution = 12;

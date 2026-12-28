@@ -1,4 +1,7 @@
 
+# ZMK sets up USB itself
+CONFIG_BOARD_SERIAL_BACKEND_CDC_ACM=n
+
 # Enable MPU
 CONFIG_ARM_MPU=y
 
