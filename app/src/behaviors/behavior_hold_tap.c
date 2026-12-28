@@ -14,6 +14,7 @@
 #include <zmk/matrix.h>
 #include <zmk/endpoints.h>
 #include <zmk/event_manager.h>
+#include <zmk/hid.h>
 #include <zmk/events/position_state_changed.h>
 #include <zmk/events/keycode_state_changed.h>
 #include <zmk/behavior.h>
@@ -53,6 +54,7 @@ enum decision_moment {
 
 struct behavior_hold_tap_config {
     int tapping_term_ms;
+    int hold_trigger_tapping_term_ms;
     char *hold_behavior_dev;
     char *tap_behavior_dev;
     int quick_tap_ms;
@@ -62,6 +64,11 @@ struct behavior_hold_tap_config {
     bool hold_while_undecided_linger;
     bool retro_tap;
     bool hold_trigger_on_release;
+    bool hold_trigger_keys_tap;
+    int32_t hold_trigger_tapping_term_positions_len;
+    const int32_t *hold_trigger_tapping_term_positions;
+    int32_t hold_dead_key_positions_len;
+    const int32_t *hold_dead_key_positions;
     int32_t hold_trigger_key_positions_len;
     int32_t hold_trigger_key_positions[];
 };
@@ -81,7 +88,9 @@ struct active_hold_tap {
     uint32_t param_hold;
     uint32_t param_tap;
     int64_t timestamp;
+    int tapping_term_ms;
     enum status status;
+    bool tap_is_dead;
     const struct behavior_hold_tap_config *config;
     struct k_work_delayable work;
     bool work_is_cancelled;
@@ -267,6 +276,7 @@ static struct active_hold_tap *store_hold_tap(struct zmk_behavior_binding_event 
         active_hold_taps[i].param_hold = param_hold;
         active_hold_taps[i].param_tap = param_tap;
         active_hold_taps[i].timestamp = event->timestamp;
+        active_hold_taps[i].tapping_term_ms = config->tapping_term_ms;
         active_hold_taps[i].position_of_first_other_key_pressed = -1;
         return &active_hold_taps[i];
     }
@@ -475,7 +485,7 @@ static int press_binding(struct active_hold_tap *hold_tap) {
             // time to release the hold before pressing the tap
             release_hold_binding(hold_tap);
         }
-        return press_tap_binding(hold_tap);
+        return hold_tap->tap_is_dead ? 0 : press_tap_binding(hold_tap);
     }
 }
 
@@ -487,18 +497,81 @@ static int release_binding(struct active_hold_tap *hold_tap) {
     if (hold_tap->status == STATUS_HOLD_TIMER || hold_tap->status == STATUS_HOLD_INTERRUPT) {
         return release_hold_binding(hold_tap);
     } else {
-        return release_tap_binding(hold_tap);
+        return hold_tap->tap_is_dead ? 0 : release_tap_binding(hold_tap);
     }
 }
 
-static bool is_first_other_key_pressed_trigger_key(struct active_hold_tap *hold_tap) {
-    for (int i = 0; i < hold_tap->config->hold_trigger_key_positions_len; i++) {
-        if (hold_tap->config->hold_trigger_key_positions[i] ==
-            hold_tap->position_of_first_other_key_pressed) {
+static bool is_one_of(const int32_t *positions, int32_t len, int32_t position) {
+    for (int i = 0; i < len; i++) {
+        if (positions[i] == position) {
             return true;
         }
     }
     return false;
+}
+
+static bool is_trigger_key(struct active_hold_tap *hold_tap, int32_t position) {
+    return is_one_of(hold_tap->config->hold_trigger_key_positions,
+                     hold_tap->config->hold_trigger_key_positions_len, position);
+}
+
+// Whether this key shortens the tapping term: all trigger keys if none are listed.
+static bool is_tapping_term_key(struct active_hold_tap *hold_tap, int32_t position) {
+    const struct behavior_hold_tap_config *config = hold_tap->config;
+
+    return is_trigger_key(hold_tap, position) &&
+           (config->hold_trigger_tapping_term_positions_len == 0 ||
+            is_one_of(config->hold_trigger_tapping_term_positions,
+                      config->hold_trigger_tapping_term_positions_len, position));
+}
+
+static bool is_held(struct active_hold_tap *hold_tap) {
+    return hold_tap->position != ZMK_BHV_HOLD_TAP_POSITION_NOT_USED &&
+           !hold_tap->work_is_cancelled &&
+           (hold_tap->status == STATUS_HOLD_INTERRUPT || hold_tap->status == STATUS_HOLD_TIMER);
+}
+
+// Whether a held hold-tap makes this position a tap.
+static bool is_tap_under_hold(int32_t position) {
+    for (int i = 0; i < ZMK_BHV_HOLD_TAP_MAX_HELD; i++) {
+        struct active_hold_tap *held = &active_hold_taps[i];
+
+        if (is_held(held) && held->config->hold_trigger_keys_tap &&
+            is_trigger_key(held, position)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_dead_key(struct active_hold_tap *held, int32_t position) {
+    return is_one_of(held->config->hold_dead_key_positions,
+                     held->config->hold_dead_key_positions_len, position);
+}
+
+// Whether a held hold-tap makes this position do nothing. For a hold-tap that's only its tap.
+static bool is_dead_under_hold(int32_t position, bool is_hold_tap) {
+    if (zmk_hid_get_explicit_mods() & (MOD_LCTL | MOD_RCTL | MOD_LGUI | MOD_RGUI)) {
+        return false;
+    }
+
+    for (int i = 0; i < ZMK_BHV_HOLD_TAP_MAX_HELD; i++) {
+        struct active_hold_tap *held = &active_hold_taps[i];
+
+        if (!is_held(held) || held->config->hold_dead_key_positions_len == 0) {
+            continue;
+        }
+        if (is_hold_tap ? !is_trigger_key(held, position) : is_dead_key(held, position)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void schedule_tapping_term(struct active_hold_tap *hold_tap) {
+    int64_t ms_left = hold_tap->timestamp + hold_tap->tapping_term_ms - k_uptime_get();
+
+    k_work_reschedule(&hold_tap->work, K_MSEC(MAX(ms_left, 0)));
 }
 
 // Force a tap decision if the positional conditions for a hold decision are not met.
@@ -516,7 +589,7 @@ static void decide_positional_hold(struct active_hold_tap *hold_tap) {
 
     // Only force a tap decision if the first other key to be pressed
     // (after the hold/tap key) is not one of the trigger keys.
-    if (is_first_other_key_pressed_trigger_key(hold_tap)) {
+    if (is_trigger_key(hold_tap, hold_tap->position_of_first_other_key_pressed)) {
         return;
     }
 
@@ -622,10 +695,12 @@ static int on_hold_tap_binding_pressed(struct zmk_behavior_binding *binding,
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
+    hold_tap->tap_is_dead = is_dead_under_hold(event.position, true);
+
     LOG_DBG("%d new undecided hold_tap", event.position);
     undecided_hold_tap = hold_tap;
 
-    if (is_quick_tap(hold_tap)) {
+    if (is_quick_tap(hold_tap) || is_tap_under_hold(hold_tap->position)) {
         decide_hold_tap(hold_tap, HT_QUICK_TAP);
     }
 
@@ -633,8 +708,7 @@ static int on_hold_tap_binding_pressed(struct zmk_behavior_binding *binding,
 
     // if this behavior was queued we have to adjust the timer to only
     // wait for the remaining time.
-    int32_t tapping_term_ms_left = (hold_tap->timestamp + cfg->tapping_term_ms) - k_uptime_get();
-    k_work_schedule(&hold_tap->work, K_MSEC(tapping_term_ms_left));
+    schedule_tapping_term(hold_tap);
 
     return ZMK_BEHAVIOR_OPAQUE;
 }
@@ -650,7 +724,7 @@ static int on_hold_tap_binding_released(struct zmk_behavior_binding *binding,
     // If these events were queued, the timer event may be queued too late or not at all.
     // We insert a timer event before the TH_KEY_UP event to verify.
     int work_cancel_result = k_work_cancel_delayable(&hold_tap->work);
-    if (event.timestamp > (hold_tap->timestamp + hold_tap->config->tapping_term_ms)) {
+    if (event.timestamp > (hold_tap->timestamp + hold_tap->tapping_term_ms)) {
         decide_hold_tap(hold_tap, HT_TIMER_EVENT);
     }
 
@@ -724,7 +798,14 @@ static const struct behavior_driver_api behavior_hold_tap_driver_api = {
 };
 
 static int position_state_changed_listener(const zmk_event_t *eh) {
+    static bool dead_keys[ZMK_KEYMAP_LEN];
     struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
+
+    // A key let go after the hold-tap stays dead too.
+    if (ev->state ? is_dead_under_hold(ev->position, false) : dead_keys[ev->position]) {
+        dead_keys[ev->position] = ev->state;
+        return ZMK_EV_EVENT_HANDLED;
+    }
 
     update_hold_status_for_retro_tap(ev->position);
 
@@ -757,7 +838,7 @@ static int position_state_changed_listener(const zmk_event_t *eh) {
     // We make a timer decision before the other key events are handled if the timer would
     // have run out.
     if (ev->timestamp >
-        (undecided_hold_tap->timestamp + undecided_hold_tap->config->tapping_term_ms)) {
+        (undecided_hold_tap->timestamp + undecided_hold_tap->tapping_term_ms)) {
         decide_hold_tap(undecided_hold_tap, HT_TIMER_EVENT);
     }
 
@@ -780,6 +861,11 @@ static int position_state_changed_listener(const zmk_event_t *eh) {
         .data = {.position = copy_raised_zmk_position_state_changed(ev)},
     };
     capture_event(&capture);
+    if (ev->state && is_tapping_term_key(undecided_hold_tap, ev->position)) {
+        undecided_hold_tap->tapping_term_ms =
+            undecided_hold_tap->config->hold_trigger_tapping_term_ms;
+        schedule_tapping_term(undecided_hold_tap);
+    }
     decide_hold_tap(undecided_hold_tap, ev->state ? HT_OTHER_KEY_DOWN : HT_OTHER_KEY_UP);
     return ZMK_EV_EVENT_CAPTURED;
 }
@@ -857,8 +943,13 @@ static int behavior_hold_tap_init(const struct device *dev) {
 }
 
 #define KP_INST(n)                                                                                 \
+    static const int32_t hold_dead_key_positions_##n[] = DT_INST_PROP(n, hold_dead_key_positions); \
+    static const int32_t hold_trigger_tapping_term_positions_##n[] =                               \
+        DT_INST_PROP(n, hold_trigger_tapping_term_positions);                                      \
     static const struct behavior_hold_tap_config behavior_hold_tap_config_##n = {                  \
         .tapping_term_ms = DT_INST_PROP(n, tapping_term_ms),                                       \
+        .hold_trigger_tapping_term_ms = DT_INST_PROP_OR(n, hold_trigger_tapping_term_ms,           \
+                                                        DT_INST_PROP(n, tapping_term_ms)),         \
         .hold_behavior_dev = DEVICE_DT_NAME(DT_INST_PHANDLE_BY_IDX(n, bindings, 0)),               \
         .tap_behavior_dev = DEVICE_DT_NAME(DT_INST_PHANDLE_BY_IDX(n, bindings, 1)),                \
         .quick_tap_ms = DT_INST_PROP(n, quick_tap_ms),                                             \
@@ -870,6 +961,12 @@ static int behavior_hold_tap_init(const struct device *dev) {
         .hold_while_undecided_linger = DT_INST_PROP(n, hold_while_undecided_linger),               \
         .retro_tap = DT_INST_PROP(n, retro_tap),                                                   \
         .hold_trigger_on_release = DT_INST_PROP(n, hold_trigger_on_release),                       \
+        .hold_trigger_keys_tap = DT_INST_PROP(n, hold_trigger_keys_tap),                           \
+        .hold_trigger_tapping_term_positions = hold_trigger_tapping_term_positions_##n,            \
+        .hold_trigger_tapping_term_positions_len =                                                 \
+            DT_INST_PROP_LEN(n, hold_trigger_tapping_term_positions),                              \
+        .hold_dead_key_positions = hold_dead_key_positions_##n,                                    \
+        .hold_dead_key_positions_len = DT_INST_PROP_LEN(n, hold_dead_key_positions),               \
         .hold_trigger_key_positions = DT_INST_PROP(n, hold_trigger_key_positions),                 \
         .hold_trigger_key_positions_len = DT_INST_PROP_LEN(n, hold_trigger_key_positions),         \
     };                                                                                             \
