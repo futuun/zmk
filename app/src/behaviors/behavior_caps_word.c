@@ -123,6 +123,13 @@ static void caps_word_enhance_usage(const struct behavior_caps_word_config *conf
         return;
     }
 
+    // Leave shortcuts alone, and the letters of a Unicode code typed with Option. The report has
+    // no masked modifiers, so a mod-morph's letter still counts as one.
+    const zmk_mod_flags_t sent = zmk_hid_get_keyboard_report()->body.modifiers;
+    if ((sent | ev->implicit_modifiers) & ~(MOD_LSFT | MOD_RSFT)) {
+        return;
+    }
+
     LOG_DBG("Enhancing usage 0x%02X with modifiers: 0x%02X", ev->keycode, config->mods);
     ev->implicit_modifiers |= config->mods;
 }
