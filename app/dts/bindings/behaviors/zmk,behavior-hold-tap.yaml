@@ -49,3 +49,30 @@ properties:
     default: []
   hold-trigger-on-release:
     type: boolean
+  hold-trigger-keys-tap:
+    type: boolean
+    description: |
+      While this one is held, a hold-tap at one of hold-trigger-key-positions
+      is a tap as soon as it's pressed.
+  hold-trigger-tapping-term-ms:
+    type: int
+    description: |
+      Used instead of tapping-term-ms once one of hold-trigger-key-positions
+      is pressed as well. The same as tapping-term-ms if not set.
+  hold-trigger-tapping-term-positions:
+    type: array
+    required: false
+    default: []
+    description: |
+      The keys of hold-trigger-key-positions that switch to
+      hold-trigger-tapping-term-ms, all of them if not set. Leave out thumb
+      keys: Space often goes down before the last letter of a word is let go.
+  hold-dead-key-positions:
+    type: array
+    required: false
+    default: []
+    description: |
+      Keys that do nothing while this one is held, such as the letters on the
+      same side as a home-row Shift. Hold-taps outside
+      hold-trigger-key-positions can still be held then, only their tap does
+      nothing. Shortcuts with Ctrl or GUI still work.
