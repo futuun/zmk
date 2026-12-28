@@ -554,6 +554,9 @@ static uint8_t split_central_chrc_discovery_func(struct bt_conn *conn,
         return BT_GATT_ITER_STOP;
     }
 
+    const uint8_t searched_type = params->type;
+    const struct bt_uuid *searched_uuid = params->uuid;
+
     LOG_DBG("[ATTRIBUTE] handle %u", attr->handle);
     switch (params->type) {
     case BT_GATT_DISCOVER_CHARACTERISTIC: {
@@ -707,7 +710,21 @@ static uint8_t split_central_chrc_discovery_func(struct bt_conn *conn,
     }
 #endif // IS_ENABLED(CONFIG_ZMK_INPUT_SPLIT)
 
-    return subscribed ? BT_GATT_ITER_STOP : BT_GATT_ITER_CONTINUE;
+    if (subscribed) {
+        return BT_GATT_ITER_STOP;
+    }
+
+    // One response can hold several attributes. When looking for something else from here on,
+    // start over, or the rest of this response would be taken for what we're looking for now.
+    if (params->type != searched_type || params->uuid != searched_uuid) {
+        int err = bt_gatt_discover(conn, params);
+        if (err) {
+            LOG_ERR("Failed to continue discovering the split service (err %d)", err);
+        }
+        return BT_GATT_ITER_STOP;
+    }
+
+    return BT_GATT_ITER_CONTINUE;
 }
 
 static uint8_t split_central_service_discovery_func(struct bt_conn *conn,
